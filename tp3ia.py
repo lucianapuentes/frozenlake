@@ -1,5 +1,8 @@
 import gymnasium as gym
-env = gym.make('FrozenLake-v1', render_mode='human')
+import map
+from gymnasium.envs.toy_text.frozen_lake import generate_random_map
+custom_map = map.generate_random_map_custom(size=5, p=0.7)
+env=gym.make('FrozenLake-v1', desc=custom_map,  render_mode='human')
 print("Número de estados:", env.observation_space.n)
 print("Número de acciones:", env.action_space.n)
 state = env.reset()
