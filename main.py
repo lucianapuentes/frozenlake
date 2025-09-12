@@ -1,81 +1,68 @@
 import random
 import heapq
-from collections import deque
+import time
 import csv
+from collections import deque
+import statistics
 
 # =========================================================
-# FUNCIONES DE ENTORNO
+# CONFIGURACIÓN
 # =========================================================
-def generate_random_map(size=10, p=0.8):
-    """Genera un mapa aleatorio con inicio (S) y objetivo (G)."""
+SIZE = 100
+P = 0.92
+MAX_PASOS = 1000
+REPETICIONES = 30
+
+# =========================================================
+# ENTORNO
+# =========================================================
+def generar_entorno(size=SIZE, p=P, seed=None):
+    if seed is not None:
+        random.seed(seed)
+
     grid = [["F" if random.random() < p else "H" for _ in range(size)] for _ in range(size)]
     sx, sy = random.randrange(size), random.randrange(size)
-    grid[sx][sy] = "S"
-    gx, gy = sx, sy
+    gx, gy = random.randrange(size), random.randrange(size)
     while (gx, gy) == (sx, sy):
         gx, gy = random.randrange(size), random.randrange(size)
+
+    grid[sx][sy] = "S"
     grid[gx][gy] = "G"
     return grid, (sx, sy), (gx, gy)
-def obtener_vecinos_acciones(mapa, estado):
-    filas, columnas = len(mapa), len(mapa[0])
-    fila, col = estado
-    vecinos = []
-
-    movimientos = {
-        "UP": (-1, 0),
-        "DOWN": (1, 0),
-        "LEFT": (0, -1),
-        "RIGHT": (0, 1)
-    }
-
-    for accion, (df, dc) in movimientos.items():
-        nf, nc = fila + df, col + dc
-        if 0 <= nf < filas and 0 <= nc < columnas and mapa[nf][nc] != "H":
-            vecinos.append(((nf, nc), accion))  #devuelve estado + acción
-
-    return vecinos
-
 
 def obtener_vecinos(mapa, estado):
-    """Versión que devuelve solo coordenadas de vecinos alcanzables."""
-    return [v for v, _ in obtener_vecinos_acciones(mapa, estado)]
+    fila, col = estado
+    movimientos = {
+        "UP": (fila - 1, col),
+        "DOWN": (fila + 1, col),
+        "LEFT": (fila, col - 1),
+        "RIGHT": (fila, col + 1),
+    }
+    vecinos = []
+    for accion, (f, c) in movimientos.items():
+        if 0 <= f < len(mapa) and 0 <= c < len(mapa[0]) and mapa[f][c] != "H":
+            vecinos.append(((f, c), accion))
+    return vecinos
 
 # =========================================================
-# FUNCIONES DE COSTO Y HEURÍSTICA
+# COSTOS Y HEURÍSTICA
 # =========================================================
 def costo_accion(accion, escenario=1):
     if escenario == 1:
         return 1
     if escenario == 2:
-        if accion in ["LEFT", "RIGHT"]:
-            return 1
+        return 1 if accion in ["LEFT", "RIGHT"] else 10
+
+def calcular_costo(camino, escenario=1):
+    if not camino or len(camino) < 2:
+        return 0
+    costo = 0
+    for (x1, y1), (x2, y2) in zip(camino[:-1], camino[1:]):
+        if x1 == x2:
+            costo += 1  # movimiento horizontal
         else:
-            return 10
-def calcular_costo_transicion(mapa, actual, vecino, escenario):
-    """
-    Calcula el costo de moverse de un estado actual a un vecino.
-    
-    actual: (fila, columna)
-    vecino: (fila, columna)
-    escenario: 1 o 2
-    """
-    fila_act, col_act = actual
-    fila_vec, col_vec = vecino
-
-    if escenario == 1:
-        return 1  # todos los movimientos cuestan lo mismo
-
-    elif escenario == 2:
-        # Movimiento horizontal (misma fila → izquierda o derecha)
-        if fila_act == fila_vec:
-            return 1
-        # Movimiento vertical (misma columna → arriba o abajo)
-        elif col_act == col_vec:
-            return 10
-
-    # fallback por si hay algún error
-    return 1
-
+            costo += 10 if escenario == 2 else 1
+    return costo
 
 def heuristica(nodo, objetivo, escenario=1):
     dx = abs(nodo[0] - objetivo[0])
@@ -85,209 +72,155 @@ def heuristica(nodo, objetivo, escenario=1):
     if escenario == 2:
         return dx * 10 + dy * 1
 
-def calcular_costo(mapa, camino, escenario):
-    """Recalcula el costo real de un camino según el escenario."""
-    if not camino:
-        return None
-    costo_total = 0
-    for (x1, y1), (x2, y2) in zip(camino[:-1], camino[1:]):
-        if x2 == x1 - 1 and y2 == y1: accion = "UP"
-        elif x2 == x1 + 1 and y2 == y1: accion = "DOWN"
-        elif x2 == x1 and y2 == y1 - 1: accion = "LEFT"
-        elif x2 == x1 and y2 == y1 + 1: accion = "RIGHT"
-        else: continue
-        costo_total += costo_accion(accion, escenario)
-    return costo_total
-
-
 # =========================================================
-# ALGORITMOS DE BÚSQUEDA
+# ALGORITMOS
 # =========================================================
-MAX_PASOS = 1000
 def reconstruir_camino(padres, objetivo):
     camino = []
     estado = objetivo
     while estado is not None:
         camino.append(estado)
         estado = padres.get(estado, None)
-    camino.reverse()
-    return camino
+    return list(reversed(camino))
 
-def busqueda_aleatoria(mapa, inicio, objetivo, escenario, max_pasos=MAX_PASOS):
-    fila, col = inicio
+def busqueda_aleatoria(mapa, inicio, objetivo, escenario):
     camino = [inicio]
-    for _ in range(max_pasos):
-        if (fila, col) == objetivo:
-            return camino, calcular_costo(mapa, camino, escenario)
-        vecinos = obtener_vecinos(mapa, (fila, col))
+    estado = inicio
+    explorados = 0
+    for _ in range(MAX_PASOS):
+        if estado == objetivo:
+            return camino, calcular_costo(camino, escenario), explorados
+        vecinos = [v for v, _ in obtener_vecinos(mapa, estado)]
         if not vecinos:
-            return None, None
-        fila, col = random.choice(vecinos)
-        camino.append((fila, col))
-    return None, None
+            break
+        estado = random.choice(vecinos)
+        camino.append(estado)
+        explorados += 1
+    return None, None, explorados
 
-def bfs(mapa, inicio, objetivo, escenario, max_pasos=MAX_PASOS):
+def bfs(mapa, inicio, objetivo, escenario):
     cola = deque([inicio])
     padres = {inicio: None}
-    visitados = set([inicio])
-
+    explorados = 0
     while cola:
         estado = cola.popleft()
+        explorados += 1
         if estado == objetivo:
             camino = reconstruir_camino(padres, objetivo)
-            if len(camino) > max_pasos:
-                return None, None
-            return camino, calcular_costo(mapa, camino, escenario)
-
-        for vecino in obtener_vecinos(mapa, estado):
-            if vecino not in visitados:
-                visitados.add(vecino)
+            return camino, calcular_costo(camino, escenario), explorados
+        for vecino, _ in obtener_vecinos(mapa, estado):
+            if vecino not in padres:
                 padres[vecino] = estado
                 cola.append(vecino)
+    return None, None, explorados
 
-    return None, None
-
-def dfs(mapa, inicio, objetivo, escenario, limite=None, max_pasos=MAX_PASOS):
+def dfs(mapa, inicio, objetivo, escenario, limite=None):
     pila = [(inicio, 0)]
     padres = {inicio: None}
-    visitados = set([inicio])
-
+    explorados = 0
     while pila:
         estado, prof = pila.pop()
-
-        if prof > max_pasos:
-            return None, None
-        if limite is not None and prof > limite:
-            return None, None
+        explorados += 1
         if estado == objetivo:
             camino = reconstruir_camino(padres, objetivo)
-            return camino, calcular_costo(mapa, camino, escenario)
-
-        for vecino in obtener_vecinos(mapa, estado):
-            if vecino not in visitados:
-                visitados.add(vecino)
+            return camino, calcular_costo(camino, escenario), explorados
+        if limite is not None and prof >= limite:
+            continue
+        for vecino, _ in obtener_vecinos(mapa, estado):
+            if vecino not in padres:
                 padres[vecino] = estado
                 pila.append((vecino, prof + 1))
+    return None, None, explorados
 
-    return None, None
-import heapq
-
-def ucs(mapa, inicio, objetivo, escenario, max_pasos=1000):
-    frontera = [(0, inicio, [inicio])]  # (costo acumulado, estado, camino)
-    visitados = {}
-
+def ucs(mapa, inicio, objetivo, escenario):
+    frontera = [(0, inicio)]
+    padres = {inicio: None}
+    costos = {inicio: 0}
+    explorados = 0
     while frontera:
-        costo, estado, camino = heapq.heappop(frontera)
-
-        # Si ya visitamos este estado con un costo menor o igual, lo ignoramos
-        if estado in visitados and visitados[estado] <= costo:
-            continue
-        visitados[estado] = costo
-
-        # Si llegamos al objetivo → retornamos camino y costo
+        costo, estado = heapq.heappop(frontera)
+        explorados += 1
         if estado == objetivo:
-            if len(camino) > max_pasos:
-                return None, None
-            return camino, costo
+            camino = reconstruir_camino(padres, objetivo)
+            return camino, costo, explorados
+        for vecino, accion in obtener_vecinos(mapa, estado):
+            nuevo_costo = costo + costo_accion(accion, escenario)
+            if vecino not in costos or nuevo_costo < costos[vecino]:
+                costos[vecino] = nuevo_costo
+                padres[vecino] = estado
+                heapq.heappush(frontera, (nuevo_costo, vecino))
+    return None, None, explorados
 
-        # Expandir vecinos
-        for vecino in obtener_vecinos(mapa, estado):
-            nuevo_costo = costo + calcular_costo_transicion(mapa, estado, vecino, escenario)
-            heapq.heappush(frontera, (nuevo_costo, vecino, camino + [vecino]))
-
-    return None, None
-
-
-
-def a_star(mapa, inicio, objetivo, escenario=1, max_pasos=MAX_PASOS):
+def a_star(mapa, inicio, objetivo, escenario):
     frontera = [(heuristica(inicio, objetivo, escenario), 0, inicio)]
     padres = {inicio: None}
     costos = {inicio: 0}
-
+    explorados = 0
     while frontera:
         f, g, estado = heapq.heappop(frontera)
+        explorados += 1
         if estado == objetivo:
             camino = reconstruir_camino(padres, objetivo)
-            if len(camino) > max_pasos:
-                return None, None
-            return camino, g
-
-        for vecino, accion in obtener_vecinos_acciones(mapa, estado):
+            return camino, g, explorados
+        for vecino, accion in obtener_vecinos(mapa, estado):
             nuevo_g = g + costo_accion(accion, escenario)
             if vecino not in costos or nuevo_g < costos[vecino]:
                 costos[vecino] = nuevo_g
                 padres[vecino] = estado
                 f = nuevo_g + heuristica(vecino, objetivo, escenario)
                 heapq.heappush(frontera, (f, nuevo_g, vecino))
-
-    return None, None
-
-# =========================================================
-# GUARDAR CSV
-# =========================================================
-def guardar_csv(nombre_archivo, datos):
-    with open(nombre_archivo, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(["Repeticion", "Tamano", "Probabilidad", "Escenario", "Exito", "Costo", "Pasos"])
-        writer.writerows(datos)
+    return None, None, explorados
 
 # =========================================================
-# CORRER EXPERIMENTOS
+# EXPERIMENTOS
 # =========================================================
-def correr_experimentos(size=100, p=0.92, repeticiones=30):
-    escenarios = [1, 2]
+def correr_experimentos():
     algoritmos = {
-        "Aleatoria": lambda m, i, g, e: busqueda_aleatoria(m, i, g, e),
-        "BFS": lambda m, i, g, e: bfs(m, i, g, e),
+        "Aleatoria": busqueda_aleatoria,
+        "BFS": bfs,
         "DFS": lambda m, i, g, e: dfs(m, i, g, e),
         "DFS50": lambda m, i, g, e: dfs(m, i, g, e, 50),
         "DFS75": lambda m, i, g, e: dfs(m, i, g, e, 75),
         "DFS100": lambda m, i, g, e: dfs(m, i, g, e, 100),
-        "UCS": lambda m, i, g, e: ucs(m, i, g, e),
-        "A_estrella": lambda m, i, g, e: a_star(m, i, g, e),
+        "UCS": ucs,
+        "A_star": a_star,
     }
 
     resultados = {alg: [] for alg in algoritmos}
 
-    for escenario in escenarios:
-        for run in range(repeticiones):
-            mapa, inicio, objetivo = generate_random_map(size, p)
+    for run in range(REPETICIONES):
+        seed = run
+        mapa, inicio, objetivo = generar_entorno(SIZE, P, seed)
+
+        for escenario in [1, 2]:
             for nombre, funcion in algoritmos.items():
-                camino, costo = funcion(mapa, inicio, objetivo, escenario)
-                exito = 1 if camino else 0
-                pasos = len(camino) if camino else None
-
-                # Para BFS y DFS recalculamos el costo real
-                if nombre in ["BFS", "DFS", "DFS50", "DFS75", "DFS100", "Aleatoria"]:
-                    costo_real = calcular_costo(mapa, camino, escenario) if camino else None
-                else:  # UCS y A*
-                    costo_real = costo
-
+                inicio_t = time.time()
+                camino, costo, explorados = funcion(mapa, inicio, objetivo, escenario)
+                fin_t = time.time()
+                tiempo = fin_t - inicio_t
+                pasos = len(camino) if camino else 0
                 resultados[nombre].append([
-                    run+1, size, p, escenario, exito, costo_real, pasos
+                    run + 1, escenario, len(mapa), P,
+                    1 if camino else 0,
+                    explorados, pasos, costo if costo else 0,
+                    tiempo,
+                    camino if camino else []
                 ])
 
-
+    # Guardar CSVs
     for nombre, datos in resultados.items():
-        guardar_csv(f"{nombre}_resultados.csv", datos)
+        with open(f"{nombre}_resultados.csv", "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow([
+                "Run", "Escenario", "Tamano", "Probabilidad",
+                "Exito", "Explorados", "Pasos", "Costo", "Tiempo", "Camino"
+            ])
+            writer.writerows(datos)
 
 # =========================================================
 # MAIN
 # =========================================================
-if __name__ == "__main__":
-    #correr_experimentos(size=100, p=0.92, repeticiones=30)
-    #print("Experimentos completados. CSV generados por algoritmo.")
-    mapa = [
-    ['F', 'F', 'F'],
-    ['F', 'H', 'F'],
-    ['F', 'F', 'F']
-    ]
-    inicio = (0,0)
-    objetivo = (2,2)
 
-    camino_bfs, costo_bfs = bfs(mapa, inicio, objetivo, escenario=2)
-    camino_ucs, costo_ucs = ucs(mapa, inicio, objetivo, escenario=2)
-
-    print("BFS:", camino_bfs, "costo:", costo_bfs)
-print("UCS:", camino_ucs, "costo:", costo_ucs)
+correr_experimentos()
+print("✅ Experimentos completados. Archivos CSV generados.")
 
