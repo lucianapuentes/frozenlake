@@ -1,74 +1,69 @@
 import pandas as pd
 import matplotlib.pyplot as plt
+import glob
 
-def graficar_csv(archivo_csv, titulo, columna_y, columna_x="repeticion", guardar=None):
-    """
-    Genera un gráfico de líneas o de barras a partir de un CSV.
-    
-    Parámetros:
-        archivo_csv (str): ruta del CSV con los resultados.
-        titulo (str): título del gráfico.
-        columna_y (str): columna del CSV que se quiere graficar (ej: 'tiempo', 'longitud', 'costo').
-        columna_x (str): columna del CSV para el eje X (por defecto: 'repeticion').
-        guardar (str): ruta para guardar el gráfico (ej: 'grafico.png'). Si es None, solo muestra.
-    """
-    # Leer CSV
-    df = pd.read_csv(archivo_csv)
-    
-    # Crear gráfico
+# =========================================================
+# LEER TODOS LOS CSVs
+# =========================================================
+def cargar_datos():
+    archivos = glob.glob("*_resultados.csv")
+    dfs = {}
+    for archivo in archivos:
+        nombre = archivo.replace("_resultados.csv", "")
+        dfs[nombre] = pd.read_csv(archivo)
+    return dfs
+
+# =========================================================
+# BOXPLOTS
+# =========================================================
+def graficar_boxplots(dfs, metrica="Costo", escenario=1):
+    datos = []
+    etiquetas = []
+    for nombre, df in dfs.items():
+        subset = df[df["Escenario"] == escenario]
+        if not subset.empty:
+            datos.append(subset[metrica].values)
+            etiquetas.append(nombre)
+
     plt.figure(figsize=(10, 6))
-    plt.plot(df[columna_x], df[columna_y], marker="o", linestyle="-", label=columna_y)
-    
-    plt.title(titulo)
-    plt.xlabel(columna_x.capitalize())
-    plt.ylabel(columna_y.capitalize())
-    plt.grid(True, linestyle="--", alpha=0.6)
-    plt.legend()
-
-    if guardar:
-        plt.savefig(guardar, dpi=300)
+    plt.boxplot(datos, labels=etiquetas)
+    plt.title(f"Distribución de {metrica} por algoritmo (Escenario {escenario})")
+    plt.ylabel(metrica)
+    plt.xticks(rotation=45)
+    plt.grid(axis="y", linestyle="--", alpha=0.7)
+    plt.tight_layout()
     plt.show()
 
-
-def graficar_comparacion(archivos_csv, columna_y, columna_x="repeticion", guardar=None):
-    """
-    Compara varios algoritmos en un solo gráfico.
-    
-    Parámetros:
-        archivos_csv (dict): diccionario con nombre_algoritmo -> ruta_csv
-        columna_y (str): columna que se quiere comparar (ej: 'tiempo')
-        columna_x (str): columna para el eje X (por defecto: 'repeticion')
-        guardar (str): ruta para guardar el gráfico
-    """
+# =========================================================
+# GRÁFICO LINEAL COMPARATIVO
+# =========================================================
+def graficar_lineal(dfs, metrica="Tiempo", escenario=1):
     plt.figure(figsize=(10, 6))
-    
-    for nombre, archivo in archivos_csv.items():
-        df = pd.read_csv(archivo)
-        plt.plot(df[columna_x], df[columna_y], marker="o", linestyle="-", label=nombre)
-    
-    plt.title(f"Comparación de algoritmos - {columna_y.capitalize()}")
-    plt.xlabel(columna_x.capitalize())
-    plt.ylabel(columna_y.capitalize())
-    plt.grid(True, linestyle="--", alpha=0.6)
+    for nombre, df in dfs.items():
+        subset = df[df["Escenario"] == escenario]
+        if not subset.empty:
+            plt.plot(subset["Run"], subset[metrica], marker="o", label=nombre)
+
+    plt.title(f"Evolución de {metrica} por repetición (Escenario {escenario})")
+    plt.xlabel("Repetición")
+    plt.ylabel(metrica)
     plt.legend()
-
-    if guardar:
-        plt.savefig(guardar, dpi=300)
+    plt.grid(True, linestyle="--", alpha=0.7)
+    plt.tight_layout()
     plt.show()
-    
 
+# =========================================================
+# MAIN
+# =========================================================
 
+dfs = cargar_datos()
 
- # Graficar resultados de un solo algoritmo
-graficar_csv("resultados_bfs.csv", "Resultados BFS", "tiempo", guardar="bfs_tiempo.png")
-graficar_csv("resultados_bfs.csv", "Longitud caminos BFS", "longitud", guardar="bfs_longitud.png")
- 
- # Comparar varios algoritmos
-archivos = {
-     "BFS": "resultados_bfs.csv",
-     "DFS": "resultados_dfs.csv",
-     "UCS": "resultados_ucs.csv",
-     "A*": "resultados_astar.csv"
- }
-graficar_comparacion(archivos, "tiempo", guardar="comparacion_tiempos.png")
-graficar_comparacion(archivos, "longitud", guardar="comparacion_longitud.png")
+# Boxplots de varias métricas
+for metrica in ["Explorados", "Pasos", "Costo", "Tiempo"]:
+    graficar_boxplots(dfs, metrica, escenario=1)
+    graficar_boxplots(dfs, metrica, escenario=2)
+
+# Gráfico lineal comparativo
+for metrica in ["Costo", "Tiempo"]:
+    graficar_lineal(dfs, metrica, escenario=1)
+    graficar_lineal(dfs, metrica, escenario=2)
